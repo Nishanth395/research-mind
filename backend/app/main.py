@@ -401,13 +401,14 @@ def ask_documents(request: SearchRequest):
         return {"answer": INSUFFICIENT_EVIDENCE, "sources": []}
 
     prompt = json.dumps(
-            groq_key = os.getenv("GROQ_API_KEY")
-    if groq_key:
-        answer = generate_hosted_answer(prompt, groq_key)
-        return {"answer": answer, "sources": sources}
         {"question": search["question"], "sources": sources},
         ensure_ascii=False,
     )
+
+    groq_key = os.getenv("GROQ_API_KEY")
+    if groq_key:
+        answer = generate_hosted_answer(prompt, groq_key)
+        return {"answer": answer, "sources": sources}
 
     ollama_request = Request(
         OLLAMA_URL,
@@ -430,7 +431,7 @@ def ask_documents(request: SearchRequest):
             detail=f"Local Ollama request failed: {exc}",
         ) from exc
 
-    answer = result.get("response", "").strip()
+    answer = (result.get("response") or "").strip()
     if not answer:
         raise HTTPException(status_code=502, detail="Ollama returned no answer.")
 
