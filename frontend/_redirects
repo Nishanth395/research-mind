@@ -1,0 +1,3 @@
+/documents    https://research-mind-0339.onrender.com/documents    200
+/documents/*  https://research-mind-0339.onrender.com/documents/:splat  200
+/ask          https://research-mind-0339.onrender.com/ask          200
