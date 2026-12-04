@@ -1,4 +1,5 @@
 import json
+import os
 import re
 from collections import Counter
 from functools import lru_cache
@@ -18,8 +19,9 @@ from qdrant_client import QdrantClient, models
 
 
 MAX_PDF_BYTES = 10 * 1024 * 1024
-COLLECTION_NAME = "researchmind_paper_chunks"
-QDRANT_URL = "http://127.0.0.1:6333"
+COLLECTION_NAME = "researchmind_public_demo"
+QDRANT_URL = os.getenv("QDRANT_URL", "http://127.0.0.1:6333")
+QDRANT_API_KEY = os.getenv("QDRANT_API_KEY") or None
 OLLAMA_URL = "http://127.0.0.1:11434/api/generate"
 
 INSUFFICIENT_EVIDENCE = (
@@ -144,7 +146,7 @@ def get_embedding_model():
 
 
 def index_chunks(document_id, filename, chunks):
-    client = QdrantClient(url=QDRANT_URL)
+    client = QdrantClient(url=QDRANT_URL, api_key=QDRANT_API_KEY)
 
     try:
         if not client.collection_exists(COLLECTION_NAME):
