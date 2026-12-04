@@ -1,0 +1,32 @@
+services:
+  postgres:
+    image: postgres:16
+    container_name: researchmind-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: researchmind
+      POSTGRES_PASSWORD: researchmind_dev
+      POSTGRES_DB: researchmind
+    ports:
+      - "127.0.0.1:5433:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U researchmind -d researchmind"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  qdrant:
+    image: qdrant/qdrant:latest
+    container_name: researchmind-qdrant
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:6333:6333"
+      - "127.0.0.1:6334:6334"
+    volumes:
+      - qdrant_data:/qdrant/storage
+
+volumes:
+  postgres_data:
+  qdrant_data:

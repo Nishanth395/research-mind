@@ -1,0 +1,226 @@
+﻿<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ResearchMind</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; display: grid; grid-template-columns: 285px minmax(0,1fr); min-height: 100vh; background: #f5f6ef; color: #172e25; font: 16px system-ui, sans-serif; }
+  aside { padding: 32px 24px; background: #142d24; color: #f0f7ed; }
+  main { width: 100%; max-width: 1050px; padding: clamp(22px, 5vw, 64px); }
+  h1 { margin: 0 0 12px; font: 500 clamp(32px, 5vw, 56px)/1.05 Georgia, serif; }
+  h2 { margin: 0 0 16px; font-size: 20px; }
+  .brand { font-size: 22px; font-weight: 750; margin-bottom: 36px; }
+  .active { color: #52645b; overflow-wrap: anywhere; margin: 0 0 24px; }
+  label { display: block; font-weight: 650; margin-bottom: 8px; }
+  select, textarea, button, input { font: inherit; }
+  select, textarea { width: 100%; border: 1px solid #cbd8ce; border-radius: 10px; padding: 12px; }
+  select { background: #223e34; color: white; }
+  textarea { min-height: 105px; resize: vertical; background: #f9fbf7; }
+  button { border: 0; border-radius: 9px; padding: 11px 16px; background: #195c46; color: white; font-weight: 700; cursor: pointer; }
+  button:disabled { opacity: .5; cursor: default; }
+  :focus-visible { outline: 3px solid #70ad8e; outline-offset: 3px; }
+  .upload { margin-top: 22px; padding: 15px; border: 1px dashed #8aa89b; border-radius: 12px; }
+  .upload input { width: 100%; font-size: 13px; }
+  .upload button { width: 100%; margin-top: 12px; background: #cfebd3; color: #143226; }
+  .panel { padding: 22px; border: 1px solid #dbe4da; border-radius: 15px; background: white; margin-bottom: 18px; }
+  .actions { display: flex; justify-content: flex-end; margin-top: 12px; }
+  .status { font-size: 14px; overflow-wrap: anywhere; }
+  .status:empty { display: none; }
+  .error { color: #9c2931; }
+  aside .error { color: #ffc3ba; }
+  #answer { white-space: pre-wrap; line-height: 1.65; }
+  #answer a { color: #195c46; font-weight: 700; }
+  details { padding: 12px; margin-top: 8px; border: 1px solid #dbe4da; border-radius: 9px; overflow-wrap: anywhere; }
+  summary { cursor: pointer; font-weight: 650; }
+  details p { line-height: 1.55; }
+  @media (max-width: 680px) { body { grid-template-columns: 1fr; } .brand { margin-bottom: 20px; } }
+</style>
+</head>
+<body>
+<aside>
+  <div class="brand">ResearchMind</div>
+  <h2>Document library</h2>
+  <label for="document">Indexed PDF</label>
+  <select id="document"><option value="">Select a PDF</option></select>
+  <p id="library-status" class="status" role="status"></p>
+
+  <form id="upload" class="upload">
+    <label for="paper">Add a PDF</label>
+    <input id="paper" name="file" type="file" accept=".pdf,application/pdf" required>
+    <button id="index-button" type="submit">Index PDF</button>
+    <p id="upload-status" class="status" role="status"></p>
+  </form>
+</aside>
+
+<main>
+  <h1>Ask your documents</h1>
+  <p id="active" class="active">Select an indexed PDF or upload one to begin.</p>
+
+  <form id="ask" class="panel">
+    <label for="question">Question</label>
+    <textarea id="question" maxlength="1000" required placeholder="What is the main finding of this document?"></textarea>
+    <div class="actions"><button id="ask-button" type="submit" disabled>Ask document</button></div>
+    <p id="ask-status" class="status" role="status"></p>
+  </form>
+
+  <section id="results" class="panel" hidden>
+    <h2>Answer</h2>
+    <div id="answer" aria-live="polite"></div>
+    <div id="sources"></div>
+  </section>
+</main>
+
+<script>
+  const byId = (id) => document.getElementById(id);
+  const picker = byId('document');
+  const upload = byId('upload');
+  const ask = byId('ask');
+  const answer = byId('answer');
+  const sources = byId('sources');
+  let busy = false;
+
+  function status(id, text, isError = false) {
+    const element = byId(id);
+    element.textContent = text;
+    element.classList.toggle('error', isError);
+  }
+
+  function setBusy(value) {
+    busy = value;
+    picker.disabled = value;
+    byId('paper').disabled = value;
+    byId('index-button').disabled = value;
+    byId('ask-button').disabled = value || !picker.value;
+  }
+
+  function updateSelection() {
+    byId('active').textContent = picker.value
+      ? picker.selectedOptions[0].textContent
+      : 'Select an indexed PDF or upload one to begin.';
+    byId('results').hidden = true;
+    status('ask-status', '');
+    setBusy(busy);
+  }
+
+  async function api(path, options) {
+    const response = await fetch(path, options);
+    const data = await response.json().catch(() => null);
+    if (!response.ok || data === null) {
+      const detail = typeof data?.detail === 'string' ? data.detail : 'Request failed';
+      throw new Error(`${path} returned ${response.status}: ${detail}`);
+    }
+    return data;
+  }
+
+  function addDocument(item) {
+    const existing = Array.from(picker.options).find(
+      (option) => option.value === item.document_id
+    );
+    if (existing) {
+      existing.textContent = item.filename;
+    } else {
+      picker.add(new Option(item.filename, item.document_id));
+    }
+  }
+
+  picker.addEventListener('change', updateSelection);
+
+  async function loadDocuments() {
+    setBusy(true);
+    try {
+      const data = await api('/documents');
+      data.documents.forEach(addDocument);
+      if (!data.documents.length) status('library-status', 'No indexed PDFs yet.');
+    } catch (error) {
+      status('library-status', error.message, true);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  upload.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    if (busy) return;
+    const body = new FormData(upload);
+    setBusy(true);
+    status('upload-status', 'Indexing PDF...');
+    try {
+      const data = await api('/documents/index', { method: 'POST', body });
+      if (!data.document_id) throw new Error('The API did not return a document ID.');
+      addDocument(data);
+      picker.value = data.document_id;
+      updateSelection();
+      upload.reset();
+      status('library-status', '');
+      status('upload-status', `Indexed ${data.indexed_chunks} passages.`);
+    } catch (error) {
+      status('upload-status', error.message, true);
+    } finally {
+      setBusy(false);
+    }
+  });
+
+  ask.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    if (busy || !picker.value) return;
+    const question = byId('question').value.trim();
+    if (!question) {
+      status('ask-status', 'Enter a question.', true);
+      return;
+    }
+
+    setBusy(true);
+    byId('results').hidden = true;
+    status('ask-status', 'Searching passages and generating an answer...');
+
+    try {
+      const data = await api('/ask', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ question, document_id: picker.value, limit: 3 })
+      });
+
+      answer.replaceChildren();
+      sources.replaceChildren();
+      const cards = new Map();
+
+      for (const source of data.sources) {
+        const card = document.createElement('details');
+        card.id = `source-${source.source_id}`;
+        const title = document.createElement('summary');
+        title.textContent = `[${source.source_id}] ${source.filename} | PDF page ${source.page_number}`;
+        const passage = document.createElement('p');
+        passage.textContent = source.text;
+        card.append(title, passage);
+        sources.append(card);
+        cards.set(`[${source.source_id}]`, card);
+      }
+
+      for (const part of data.answer.split(/(\[\d+\])/g)) {
+        const card = cards.get(part);
+        if (card) {
+          const link = document.createElement('a');
+          link.href = `#${card.id}`;
+          link.textContent = part;
+          link.addEventListener('click', () => { card.open = true; });
+          answer.append(link);
+        } else {
+          answer.append(part);
+        }
+      }
+
+      byId('results').hidden = false;
+      status('ask-status', '');
+    } catch (error) {
+      status('ask-status', error.message, true);
+    } finally {
+      setBusy(false);
+    }
+  });
+
+  loadDocuments();
+</script>
+</body>
+</html>
