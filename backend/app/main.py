@@ -355,7 +355,39 @@ def search_documents(request: SearchRequest):
         return {"question": question, "results": passages}
     finally:
         client.close()
+def generate_hosted_answer(prompt, api_key):
+    payload = {
+        "model": os.getenv("GROQ_MODEL", "openai/gpt-oss-20b"),
+        "messages": [
+            {"role": "system", "content": ANSWER_INSTRUCTIONS},
+            {"role": "user", "content": prompt},
+        ],
+    }
 
+    model_request = Request(
+        "https://api.groq.com/openai/v1/chat/completions",
+        data=json.dumps(payload).encode("utf-8"),
+        headers={
+            "Authorization": f"Bearer {api_key}",
+            "Content-Type": "application/json",
+        },
+        method="POST",
+    )
+
+    try:
+        with urlopen(model_request, timeout=45) as response:
+            result = json.load(response)
+        answer = (result["choices"][0]["message"]["content"] or "").strip()
+    except (URLError, TimeoutError, ValueError, KeyError, IndexError, TypeError) as exc:
+        raise HTTPException(
+            status_code=502,
+            detail="Hosted model request failed. Check the API key, model, and usage limits.",
+        ) from exc
+
+    if not answer:
+        raise HTTPException(status_code=502, detail="Hosted model returned no answer.")
+
+    return answer
 
 @app.post("/ask")
 def ask_documents(request: SearchRequest):
@@ -369,6 +401,10 @@ def ask_documents(request: SearchRequest):
         return {"answer": INSUFFICIENT_EVIDENCE, "sources": []}
 
     prompt = json.dumps(
+            groq_key = os.getenv("GROQ_API_KEY")
+    if groq_key:
+        answer = generate_hosted_answer(prompt, groq_key)
+        return {"answer": answer, "sources": sources}
         {"question": search["question"], "sources": sources},
         ensure_ascii=False,
     )
