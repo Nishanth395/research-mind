@@ -19,7 +19,11 @@ from qdrant_client import QdrantClient, models
 
 
 MAX_PDF_BYTES = 10 * 1024 * 1024
-COLLECTION_NAME = "researchmind_public_demo"
+USE_QDRANT_INFERENCE = os.getenv("QDRANT_CLOUD_INFERENCE", "").lower() == "true"
+CLOUD_EMBEDDING_MODEL = "sentence-transformers/all-minilm-l6-v2"
+COLLECTION_NAME = (
+    "researchmind_public_demo_minilm" if USE_QDRANT_INFERENCE else "researchmind_public_demo"
+)
 QDRANT_URL = os.getenv("QDRANT_URL", "http://127.0.0.1:6333")
 QDRANT_API_KEY = os.getenv("QDRANT_API_KEY") or None
 OLLAMA_URL = "http://127.0.0.1:11434/api/generate"
@@ -146,7 +150,9 @@ def get_embedding_model():
 
 
 def index_chunks(document_id, filename, chunks):
-    client = QdrantClient(url=QDRANT_URL, api_key=QDRANT_API_KEY)
+    client = QdrantClient(
+        url=QDRANT_URL, api_key=QDRANT_API_KEY, cloud_inference=USE_QDRANT_INFERENCE
+    )
 
     try:
         if not client.collection_exists(COLLECTION_NAME):
@@ -157,10 +163,26 @@ def index_chunks(document_id, filename, chunks):
                     distance=models.Distance.COSINE,
                 ),
             )
-        vectors = get_embedding_model().embed(
-            [chunk["text"] for chunk in chunks],
-            batch_size=8,
-        )
+        if USE_QDRANT_INFERENCE:
+            collection = client.get_collection(COLLECTION_NAME)
+            if "document_id" not in (collection.payload_schema or {}):
+                client.create_payload_index(
+                    collection_name=COLLECTION_NAME,
+                    field_name="document_id",
+                    field_schema=models.PayloadSchemaType.KEYWORD,
+                    wait=True,
+                )
+            vectors = (
+                models.Document(text=chunk["text"], model=CLOUD_EMBEDDING_MODEL)
+                for chunk in chunks
+            )
+        else:
+            vectors = (
+                vector.tolist()
+                for vector in get_embedding_model().embed(
+                    [chunk["text"] for chunk in chunks], batch_size=8
+                )
+            )
         points = []
 
         for chunk_number, (chunk, vector) in enumerate(zip(chunks, vectors)):
@@ -168,7 +190,7 @@ def index_chunks(document_id, filename, chunks):
             points.append(
                 models.PointStruct(
                     id=str(point_id),
-                    vector=vector.tolist(),
+                    vector=vector,
                     payload={
                         "document_id": document_id,
                         "filename": filename,
@@ -303,7 +325,9 @@ def search_documents(request: SearchRequest):
             ]
         )
 
-    client = QdrantClient(url=QDRANT_URL, api_key=QDRANT_API_KEY)
+    client = QdrantClient(
+        url=QDRANT_URL, api_key=QDRANT_API_KEY, cloud_inference=USE_QDRANT_INFERENCE
+    )
 
     try:
         if not client.collection_exists(COLLECTION_NAME):
@@ -312,7 +336,11 @@ def search_documents(request: SearchRequest):
                 detail="Index a PDF using /documents/index first.",
             )
 
-        query_vector = next(get_embedding_model().query_embed(question)).tolist()
+        query_vector = (
+            models.Document(text=question, model=CLOUD_EMBEDDING_MODEL)
+            if USE_QDRANT_INFERENCE
+            else next(get_embedding_model().query_embed(question)).tolist()
+        )
         results = client.query_points(
             collection_name=COLLECTION_NAME,
             query=query_vector,
