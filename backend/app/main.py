@@ -5,7 +5,7 @@ from collections import Counter
 from functools import lru_cache
 from hashlib import sha256
 from pathlib import Path
-from urllib.error import URLError
+from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 from uuid import NAMESPACE_URL, uuid5
 
@@ -157,7 +157,6 @@ def index_chunks(document_id, filename, chunks):
                     distance=models.Distance.COSINE,
                 ),
             )
-
         vectors = get_embedding_model().embed(
             [chunk["text"] for chunk in chunks],
             batch_size=8,
@@ -381,6 +380,11 @@ def generate_hosted_answer(prompt, api_key):
         with urlopen(model_request, timeout=45) as response:
             result = json.load(response)
         answer = (result["choices"][0]["message"]["content"] or "").strip()
+    except HTTPError as exc:
+        raise HTTPException(
+            status_code=502,
+            detail=f"Groq returned HTTP {exc.code}.",
+        ) from exc
     except (URLError, TimeoutError, ValueError, KeyError, IndexError, TypeError) as exc:
         raise HTTPException(
             status_code=502,
