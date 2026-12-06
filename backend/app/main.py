@@ -201,7 +201,7 @@ async def index_document(file: UploadFile = File(...)):
 
 @app.get("/documents")
 def list_documents():
-    client = QdrantClient(url=QDRANT_URL)
+    client = QdrantClient(url=QDRANT_URL, api_key=QDRANT_API_KEY)
 
     try:
         if not client.collection_exists(COLLECTION_NAME):
@@ -301,7 +301,7 @@ def search_documents(request: SearchRequest):
             ]
         )
 
-    client = QdrantClient(url=QDRANT_URL)
+    client = QdrantClient(url=QDRANT_URL, api_key=QDRANT_API_KEY)
 
     try:
         if not client.collection_exists(COLLECTION_NAME):
