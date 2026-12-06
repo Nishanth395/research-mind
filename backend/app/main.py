@@ -142,7 +142,7 @@ async def extract_document(file: UploadFile = File(...)):
 
 @lru_cache(maxsize=1)
 def get_embedding_model():
-    return TextEmbedding(model_name="BAAI/bge-small-en-v1.5")
+    return TextEmbedding(model_name="BAAI/bge-small-en-v1.5", threads=1)
 
 
 def index_chunks(document_id, filename, chunks):
@@ -158,7 +158,10 @@ def index_chunks(document_id, filename, chunks):
                 ),
             )
 
-        vectors = get_embedding_model().embed([chunk["text"] for chunk in chunks])
+        vectors = get_embedding_model().embed(
+            [chunk["text"] for chunk in chunks],
+            batch_size=8,
+        )
         points = []
 
         for chunk_number, (chunk, vector) in enumerate(zip(chunks, vectors)):
