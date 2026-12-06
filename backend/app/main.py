@@ -5,7 +5,7 @@ from collections import Counter
 from functools import lru_cache
 from hashlib import sha256
 from pathlib import Path
-from urllib.error import HTTPError, URLError
+from urllib.error import URLError
 from urllib.request import Request, urlopen
 from uuid import NAMESPACE_URL, uuid5
 
@@ -358,43 +358,33 @@ def search_documents(request: SearchRequest):
     finally:
         client.close()
 def generate_hosted_answer(prompt, api_key):
-    payload = {
-        "model": os.getenv("GROQ_MODEL", "openai/gpt-oss-20b"),
-        "messages": [
-            {"role": "system", "content": ANSWER_INSTRUCTIONS},
-            {"role": "user", "content": prompt},
-        ],
-    }
-
-    model_request = Request(
-        "https://api.groq.com/openai/v1/chat/completions",
-        data=json.dumps(payload).encode("utf-8"),
-        headers={
-            "Authorization": f"Bearer {api_key}",
-            "Content-Type": "application/json",
-        },
-        method="POST",
-    )
+    from groq import APIConnectionError, APIStatusError, Groq
 
     try:
-        with urlopen(model_request, timeout=45) as response:
-            result = json.load(response)
-        answer = (result["choices"][0]["message"]["content"] or "").strip()
-    except HTTPError as exc:
+        with Groq(api_key=api_key, timeout=45.0) as client:
+            response = client.chat.completions.create(
+                model=os.getenv("GROQ_MODEL", "openai/gpt-oss-20b"),
+                messages=[
+                    {"role": "system", "content": ANSWER_INSTRUCTIONS},
+                    {"role": "user", "content": prompt},
+                ],
+            )
+    except APIStatusError as exc:
         raise HTTPException(
             status_code=502,
-            detail=f"Groq returned HTTP {exc.code}.",
+            detail=f"Groq returned HTTP {exc.status_code}.",
         ) from exc
-    except (URLError, TimeoutError, ValueError, KeyError, IndexError, TypeError) as exc:
+    except APIConnectionError as exc:
         raise HTTPException(
             status_code=502,
-            detail="Hosted model request failed. Check the API key, model, and usage limits.",
+            detail="Render could not connect to Groq.",
         ) from exc
 
+    answer = (response.choices[0].message.content or "").strip()
     if not answer:
-        raise HTTPException(status_code=502, detail="Hosted model returned no answer.")
-
+        raise HTTPException(status_code=502, detail="Groq returned no answer.")
     return answer
+
 
 @app.post("/ask")
 def ask_documents(request: SearchRequest):
